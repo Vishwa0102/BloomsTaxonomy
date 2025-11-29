@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 from jose import JWTError, jwt
 from passlib.context import CryptContext
+import bcrypt
 from motor.motor_asyncio import AsyncIOMotorDatabase
 import structlog
 
@@ -13,6 +14,7 @@ logger = structlog.get_logger()
 class AuthService:
     def __init__(self, db: AsyncIOMotorDatabase):
         self.db = db
+        # Use simpler bcrypt configuration to avoid version issues
         self.pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
         self.secret_key = os.getenv("JWT_SECRET_KEY", "your-secret-key-change-in-production")
         self.algorithm = os.getenv("JWT_ALGORITHM", "HS256")
@@ -20,11 +22,71 @@ class AuthService:
 
     def verify_password(self, plain_password: str, hashed_password: str) -> bool:
         """Verify a password against its hash"""
-        return self.pwd_context.verify(plain_password, hashed_password)
+        # Truncate password to 72 bytes to match hashing behavior
+        if len(plain_password.encode('utf-8')) > 72:
+            plain_password = plain_password.encode('utf-8')[:72].decode('utf-8', errors='ignore')
+        
+        try:
+            # Try passlib first
+            return self.pwd_context.verify(plain_password, hashed_password)
+        except Exception as e:
+            logger.warning("Passlib verification failed, trying direct bcrypt", error=str(e))
+            try:
+                # Fallback to direct bcrypt verification
+                password_bytes = plain_password.encode('utf-8')
+                hashed_bytes = hashed_password.encode('utf-8')
+                return bcrypt.checkpw(password_bytes, hashed_bytes)
+            except Exception as e2:
+                logger.error("Both password verification methods failed", 
+                           passlib_error=str(e), bcrypt_error=str(e2))
+                return False
 
     def get_password_hash(self, password: str) -> str:
         """Hash a password"""
-        return self.pwd_context.hash(password)
+        # Ensure password is a string and handle encoding properly
+        if not isinstance(password, str):
+            password = str(password)
+        
+        # Log password processing (without sensitive data)
+        logger.info("Processing password for hashing", 
+                   password_length=len(password), 
+                   password_bytes=len(password.encode('utf-8')))
+        
+        # Ensure password is within bcrypt limits (72 bytes)
+        password_bytes = password.encode('utf-8')
+        if len(password_bytes) > 72:
+            logger.warning("Password too long, truncating", original_length=len(password_bytes))
+            # Truncate at byte level, then decode back to string
+            password = password_bytes[:72].decode('utf-8', errors='ignore')
+        
+        # Additional safety: ensure password is not empty after processing
+        if not password:
+            raise ValueError("Password cannot be empty after processing")
+        
+        try:
+            # Use a simple approach - just hash the string directly
+            hashed = self.pwd_context.hash(password)
+            logger.info("Password hashed successfully")
+            return hashed
+        except Exception as e:
+            logger.error("Passlib password hashing failed", 
+                        error=str(e), 
+                        error_type=type(e).__name__,
+                        password_length=len(password),
+                        password_bytes_length=len(password.encode('utf-8')))
+            
+            # Try direct bcrypt as fallback
+            try:
+                logger.info("Trying direct bcrypt as fallback")
+                password_bytes = password.encode('utf-8')
+                salt = bcrypt.gensalt()
+                hashed_bytes = bcrypt.hashpw(password_bytes, salt)
+                hashed_str = hashed_bytes.decode('utf-8')
+                logger.info("Direct bcrypt hashing successful")
+                return hashed_str
+            except Exception as e2:
+                logger.error("Direct bcrypt hashing also failed", error=str(e2))
+                raise ValueError(f"Unable to hash password with any method: passlib={str(e)}, bcrypt={str(e2)}")
 
     def create_access_token(self, data: dict, expires_delta: Optional[timedelta] = None) -> str:
         """Create JWT access token"""

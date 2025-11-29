@@ -36,9 +36,23 @@ export const AuthProvider = ({ children }) => {
       setUser({ token: access_token, email });
       return { success: true };
     } catch (error) {
+      let errorMessage = 'Login failed';
+      
+      if (error.response?.data?.detail) {
+        const detail = error.response.data.detail;
+        // Handle FastAPI validation errors (array of objects with loc, msg, type)
+        if (Array.isArray(detail)) {
+          errorMessage = detail.map(err => err.msg).join(', ');
+        } else if (typeof detail === 'string') {
+          errorMessage = detail;
+        } else if (typeof detail === 'object' && detail.msg) {
+          errorMessage = detail.msg;
+        }
+      }
+      
       return { 
         success: false, 
-        error: error.response?.data?.detail || 'Login failed' 
+        error: errorMessage
       };
     }
   };
@@ -54,9 +68,23 @@ export const AuthProvider = ({ children }) => {
       setUser({ token: access_token, email: userData.email });
       return { success: true };
     } catch (error) {
+      let errorMessage = 'Registration failed';
+      
+      if (error.response?.data?.detail) {
+        const detail = error.response.data.detail;
+        // Handle FastAPI validation errors (array of objects with loc, msg, type)
+        if (Array.isArray(detail)) {
+          errorMessage = detail.map(err => err.msg).join(', ');
+        } else if (typeof detail === 'string') {
+          errorMessage = detail;
+        } else if (typeof detail === 'object' && detail.msg) {
+          errorMessage = detail.msg;
+        }
+      }
+      
       return { 
         success: false, 
-        error: error.response?.data?.detail || 'Registration failed' 
+        error: errorMessage
       };
     }
   };

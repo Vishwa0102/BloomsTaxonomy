@@ -1,11 +1,12 @@
-from fastapi import FastAPI, HTTPException, Depends, status, UploadFile, File
+from fastapi import FastAPI, HTTPException, Depends, status, UploadFile, File, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
-from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIMiddleware
+# Rate limiting imports disabled for development
+# from slowapi import Limiter, _rate_limit_exceeded_handler
+# from slowapi.util import get_remote_address
+# from slowapi.errors import RateLimitExceeded
+# from slowapi.middleware import SlowAPIMiddleware
 import structlog
 import time
 from contextlib import asynccontextmanager
@@ -13,7 +14,7 @@ from typing import List, Optional, Dict, Any
 import os
 from dotenv import load_dotenv
 
-from database.connection import get_database
+from database.connection import get_database, connect_to_mongo, close_mongo_connection
 from models.user import User, UserCreate, UserLogin, Token
 from models.content import Content, ContentCreate
 from models.question import Question, QuestionGenerate, QuestionDistribution
@@ -32,8 +33,8 @@ load_dotenv()
 # Setup logging
 logger = setup_logging()
 
-# Rate limiting
-limiter = Limiter(key_func=get_remote_address)
+# Rate limiting disabled for development
+# limiter = Limiter(key_func=get_remote_address)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -41,6 +42,7 @@ async def lifespan(app: FastAPI):
     logger.info("Starting Bloom's Taxonomy Q&A Generator API")
     
     # Initialize database connection
+    await connect_to_mongo()
     db = await get_database()
     logger.info("Database connection established")
     
@@ -55,6 +57,8 @@ async def lifespan(app: FastAPI):
     
     yield
     
+    # Cleanup
+    await close_mongo_connection()
     logger.info("Shutting down Bloom's Taxonomy Q&A Generator API")
 
 # Create FastAPI app
@@ -65,10 +69,10 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Add rate limiting middleware
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-app.add_middleware(SlowAPIMiddleware)
+# Rate limiting middleware disabled for development
+# app.state.limiter = limiter
+# app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+# app.add_middleware(SlowAPIMiddleware)
 
 # CORS middleware
 app.add_middleware(
@@ -102,8 +106,8 @@ async def health_check():
 
 # Authentication endpoints
 @app.post("/auth/register", response_model=Token)
-@limiter.limit("5/minute")
-async def register(request, user_data: UserCreate):
+# @limiter.limit("5/minute")  # Rate limit disabled
+async def register(request: Request, user_data: UserCreate):
     """Register a new user"""
     start_time = time.time()
     try:
@@ -123,8 +127,8 @@ async def register(request, user_data: UserCreate):
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.post("/auth/login", response_model=Token)
-@limiter.limit("10/minute")
-async def login(request, user_credentials: UserLogin):
+# @limiter.limit("10/minute")  # Rate limit disabled
+async def login(request: Request, user_credentials: UserLogin):
     """Login user"""
     start_time = time.time()
     try:
@@ -151,9 +155,9 @@ async def refresh_token(current_user: User = Depends(get_current_user)):
 
 # Content management endpoints
 @app.post("/content/upload", response_model=Content)
-@limiter.limit("10/hour")
+# @limiter.limit("10/hour")  # Rate limit disabled
 async def upload_content(
-    request,
+    request: Request,
     file: UploadFile = File(...),
     title: str = None,
     description: str = None,
@@ -199,9 +203,9 @@ async def get_content(content_id: str, current_user: User = Depends(get_current_
 
 # Question generation endpoints
 @app.post("/questions/generate", response_model=List[Question])
-@limiter.limit("5/hour")
+# @limiter.limit("5/hour")  # Rate limit disabled
 async def generate_questions(
-    request,
+    request: Request,
     question_data: QuestionGenerate,
     current_user: User = Depends(get_current_user)
 ):
@@ -270,9 +274,9 @@ async def get_quiz(quiz_id: str, current_user: User = Depends(get_current_user))
     return quiz
 
 @app.post("/quiz/{quiz_id}/submit", response_model=QuizAttempt)
-@limiter.limit("30/hour")
+# @limiter.limit("30/hour")  # Rate limit disabled
 async def submit_quiz(
-    request,
+    request: Request,
     quiz_id: str,
     submission: QuizSubmission,
     current_user: User = Depends(get_current_user)

@@ -18,11 +18,12 @@ import {
   Chip,
   LinearProgress,
 } from '@mui/material';
-import { QuestionAnswer, Psychology, Create } from '@mui/icons-material';
+import { QuestionAnswer, Psychology, Create, Download } from '@mui/icons-material';
 import { useQuery, useMutation, useQueryClient } from 'react-query';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useSnackbar } from 'notistack';
 import axios from 'axios';
+import jsPDF from 'jspdf';
 
 const QuestionGeneration = () => {
   const [searchParams] = useSearchParams();
@@ -126,7 +127,7 @@ const QuestionGeneration = () => {
       return;
     }
 
-    if (!formData.content_id) {
+    if (!formData.content_id || formData.content_id === '') {
       enqueueSnackbar('Please select content to generate questions from', { variant: 'warning' });
       return;
     }
@@ -134,7 +135,104 @@ const QuestionGeneration = () => {
     generateMutation.mutate(formData);
   };
 
-  const selectedContent = contents?.find(content => content.id === formData.content_id);
+  const downloadQuestionsAsPDF = () => {
+    if (!generatedQuestions || generatedQuestions.length === 0) {
+      enqueueSnackbar('No questions to download', { variant: 'warning' });
+      return;
+    }
+
+    try {
+      const doc = new jsPDF();
+      const pageWidth = doc.internal.pageSize.width;
+      const pageHeight = doc.internal.pageSize.height;
+      const margin = 20;
+      const lineHeight = 7;
+      let yPosition = margin;
+
+      // Title
+      doc.setFontSize(20);
+      doc.setFont(undefined, 'bold');
+      doc.text('Generated Questions', pageWidth / 2, yPosition, { align: 'center' });
+      yPosition += lineHeight * 2;
+
+      // Content info
+      if (selectedContent) {
+        doc.setFontSize(12);
+        doc.setFont(undefined, 'normal');
+        doc.text(`Content: ${selectedContent.title}`, margin, yPosition);
+        yPosition += lineHeight;
+        doc.text(`Word Count: ${selectedContent.word_count?.toLocaleString()} words`, margin, yPosition);
+        yPosition += lineHeight * 2;
+      }
+
+      // Generation info
+      doc.text(`Total Questions: ${generatedQuestions.length}`, margin, yPosition);
+      yPosition += lineHeight;
+      doc.text(`Generated on: ${new Date().toLocaleDateString()}`, margin, yPosition);
+      yPosition += lineHeight * 2;
+
+      // Questions
+      generatedQuestions.forEach((question, index) => {
+        // Check if we need a new page
+        if (yPosition > pageHeight - 60) {
+          doc.addPage();
+          yPosition = margin;
+        }
+
+        // Question number and difficulty/bloom level
+        doc.setFontSize(14);
+        doc.setFont(undefined, 'bold');
+        doc.text(`Question ${index + 1}`, margin, yPosition);
+        
+        // Difficulty and Bloom level chips
+        doc.setFontSize(10);
+        doc.setFont(undefined, 'normal');
+        const difficultyText = `[${question.difficulty}] [${question.bloom_level}]`;
+        doc.text(difficultyText, pageWidth - margin - doc.getTextWidth(difficultyText), yPosition);
+        yPosition += lineHeight * 1.5;
+
+        // Question text
+        doc.setFontSize(12);
+        doc.setFont(undefined, 'bold');
+        const questionLines = doc.splitTextToSize(`Q: ${question.question_text}`, pageWidth - 2 * margin);
+        questionLines.forEach(line => {
+          if (yPosition > pageHeight - 40) {
+            doc.addPage();
+            yPosition = margin;
+          }
+          doc.text(line, margin, yPosition);
+          yPosition += lineHeight;
+        });
+        yPosition += lineHeight * 0.5;
+
+        // Reference answer
+        doc.setFont(undefined, 'normal');
+        const answerLines = doc.splitTextToSize(`Answer: ${question.reference_answer}`, pageWidth - 2 * margin);
+        answerLines.forEach(line => {
+          if (yPosition > pageHeight - 30) {
+            doc.addPage();
+            yPosition = margin;
+          }
+          doc.text(line, margin, yPosition);
+          yPosition += lineHeight;
+        });
+        yPosition += lineHeight * 1.5;
+      });
+
+      // Save the PDF
+      const fileName = selectedContent 
+        ? `${selectedContent.title.replace(/[^a-z0-9]/gi, '_')}_Questions.pdf`
+        : 'Generated_Questions.pdf';
+      
+      doc.save(fileName);
+      enqueueSnackbar('Questions downloaded successfully!', { variant: 'success' });
+    } catch (error) {
+      console.error('Error generating PDF:', error);
+      enqueueSnackbar('Failed to generate PDF', { variant: 'error' });
+    }
+  };
+
+  const selectedContent = contents?.find(content => content._id === formData.content_id);
   const totalQuestions = Object.values(formData.distribution).reduce((sum, count) => sum + count, 0);
 
   const bloomLevelColors = {
@@ -167,14 +265,20 @@ const QuestionGeneration = () => {
               <Box component="form" onSubmit={handleSubmit}>
                 {/* Content Selection */}
                 <FormControl fullWidth sx={{ mb: 3 }}>
-                  <InputLabel>Select Content</InputLabel>
+                  <InputLabel id="content-select-label">Select Content</InputLabel>
                   <Select
-                    value={formData.content_id}
+                    labelId="content-select-label"
+                    label="Select Content"
+                    value={formData.content_id || ''}
                     onChange={(e) => handleInputChange('content_id', e.target.value)}
                     disabled={contentsLoading || generateMutation.isLoading}
+                    displayEmpty
                   >
+                    <MenuItem value="">
+                      <em>Select Content</em>
+                    </MenuItem>
                     {contents?.map((content) => (
-                      <MenuItem key={content.id} value={content.id}>
+                      <MenuItem key={content._id} value={content._id}>
                         {content.title} ({content.word_count} words)
                       </MenuItem>
                     ))}
@@ -326,10 +430,11 @@ const QuestionGeneration = () => {
                     </Button>
                     <Button
                       variant="outlined"
-                      onClick={() => navigate('/quiz/create')}
-                      startIcon={<Create />}
+                      onClick={downloadQuestionsAsPDF}
+                      startIcon={<Download />}
+                      color="secondary"
                     >
-                      Create Quiz
+                      Download PDF
                     </Button>
                   </Box>
                 </Box>
